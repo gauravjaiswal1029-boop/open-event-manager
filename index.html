@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Event Manager</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;background:#f3f3ed;color:#172e29;font:16px/1.5 system-ui,sans-serif}
+header {background:#163e35;color:#fff;padding:40px max(5vw,calc((100vw - 1080px)/2))}
+h1 {margin:0;font:normal clamp(38px,6vw,68px)/1.1 Georgia,serif;letter-spacing:-.04em}
+header p {margin:10px 0 0;color:#d8e5dc}
+main {max-width:1120px;margin:32px auto;padding:0 20px}
+.layout {display:grid;grid-template-columns:1fr 1fr;gap:20px}
+section {background:#fff;border:1px solid #d4dcd5;border-radius:16px;padding:24px;margin-bottom:20px}
+h2 {margin:0 0 16px;font:normal 28px Georgia,serif}
+label {display:block;font-size:14px;font-weight:600;margin-bottom:12px}
+input,select,button {font:inherit;border-radius:7px;padding:9px 12px}
+input,select {display:block;width:100%;margin-top:5px;border:1px solid #9eafa6;background:#fff;color:#172e29}
+button {background:#185343;border:0;color:white;cursor:pointer}
+.row {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+output {display:block;background:#eff5e7;padding:14px 16px;border-radius:8px;font-weight:650}
+.task {display:flex;gap:16px;align-items:center;justify-content:space-between;padding:14px 0;border-top:1px solid #dbe1dc}
+.task strong {display:block;overflow-wrap:anywhere}
+.task small,footer {color:#52665d}
+.task select {width:135px;flex-shrink:0}
+footer {font-size:14px}
+@media(max-width:700px){.layout{grid-template-columns:1fr;gap:0}header{padding:30px 20px}main{margin:20px auto}.task{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<header><h1>Open Event Manager</h1><p>Production tasks and print estimates</p></header>
+<main>
+<div class="layout">
+<section><h2>Add a task</h2>
+<form id="task-form">
+<label>Event name<input id="event-name" required maxlength="100" placeholder="Exhibition setup"></label>
+<label>Task<input id="task-name" required maxlength="160" placeholder="Print welcome boards"></label>
+<label>Stage<select id="stage"><option>Design</option><option>Printing</option><option>Production</option><option>Site delivery</option></select></label>
+<button>Add task</button>
+</form></section>
+<section><h2>Print estimate</h2>
+<form id="estimate">
+<div class="row">
+<label>Width (ft)<input type="number" name="width" min="0.01" step=".01" value="2" required></label>
+<label>Height (ft)<input type="number" name="height" min="0.01" step=".01" value="3" required></label>
+</div>
+<div class="row">
+<label>Quantity<input type="number" name="quantity" min="1" step="1" value="1" required></label>
+<label>Rate (₹/sq ft)<input type="number" name="rate" min="0" step=".01" placeholder="Enter rate" required></label>
+</div>
+<output id="total" aria-live="polite"></output>
+</form></section>
+</div>
+<section><h2>Task board</h2><div id="board"></div></section>
+<footer id="message" role="status">Tasks are saved in this browser on this device.</footer>
+</main>
+<script>
+const key = 'open-event-manager.tasks.v1';
+const statuses = ['Pending', 'In progress', 'Done'];
+const board = document.querySelector('#board');
+const message = document.querySelector('#message');
+let tasks = [];
+let canSave = true;
+try {
+  const saved = JSON.parse(localStorage.getItem(key) || '[]');
+  if (!Array.isArray(saved) || !saved.every(task => task && ['name','event','stage'].every(field => typeof task[field] === 'string') && statuses.includes(task.status))) {
+    throw new Error('Invalid tasks');
+  }
+  tasks = saved;
+} catch {
+  canSave = false;
+  message.textContent = 'Saved tasks could not be loaded. Changes in this session will stay in memory.';
+}
+function saveTasks() {
+  if (!canSave) return;
+  try {
+    localStorage.setItem(key, JSON.stringify(tasks));
+    message.textContent = 'Tasks saved in this browser on this device.';
+  } catch {
+    message.textContent = 'Browser storage is unavailable. Changes will last until you close this page.';
+  }
+}
+function showTasks() {
+  board.replaceChildren();
+  if (!tasks.length) board.textContent = 'Add your first task above.';
+  for (const task of tasks) {
+    const row = document.createElement('div');
+    row.className = 'task';
+    const details = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = task.name;
+    const meta = document.createElement('small');
+    meta.textContent = task.event + ' · ' + task.stage;
+    details.append(name, meta);
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', 'Status for ' + task.name);
+    for (const status of statuses) select.add(new Option(status, status));
+    select.value = task.status;
+    select.addEventListener('change', () => { task.status = select.value; saveTasks(); });
+    row.append(details, select);
+    board.append(row);
+  }
+}
+document.querySelector('#task-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const eventName = document.querySelector('#event-name');
+  const taskName = document.querySelector('#task-name');
+  for (const field of [eventName, taskName]) {
+    field.value = field.value.trim();
+    if (!field.reportValidity()) return;
+  }
+  tasks.push({event:eventName.value, name:taskName.value, stage:document.querySelector('#stage').value, status:'Pending'});
+  saveTasks();
+  showTasks();
+  taskName.value = '';
+  taskName.focus();
+});
+const estimate = document.querySelector('#estimate');
+function updateEstimate() {
+  const {width, height, quantity, rate} = estimate.elements;
+  const area = width.valueAsNumber * height.valueAsNumber * quantity.valueAsNumber;
+  const cost = area * rate.valueAsNumber;
+  const valid = [...estimate.querySelectorAll('input')].every(input => input.validity.valid);
+  const currency = new Intl.NumberFormat('en-IN', {style:'currency', currency:'INR'});
+  document.querySelector('#total').textContent = valid && Number.isFinite(cost)
+    ? area.toLocaleString('en-IN', {maximumFractionDigits:4}) + ' sq ft · ' + currency.format(cost)
+    : 'Enter dimensions, quantity and rate to calculate.';
+}
+estimate.addEventListener('input', updateEstimate);
+estimate.addEventListener('submit', event => event.preventDefault());
+showTasks();
+updateEstimate();
+</script>
+</body>
+</html>
